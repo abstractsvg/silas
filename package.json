@@ -1,0 +1,46 @@
+{
+  "name": "silas-proxy",
+  "version": "0.1.0",
+  "description": "WebAssembly-powered client-side web virtualization and interception proxy engine",
+  "type": "module",
+  "license": "MIT",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./server": {
+      "types": "./dist/server/relay.d.ts",
+      "import": "./dist/server/relay.js"
+    },
+    "./wasm": "./dist/silas.wasm"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build:wasm": "cargo build --release --target wasm32-unknown-unknown",
+    "build:js": "node scripts/build.mjs",
+    "build": "pnpm run build:wasm && pnpm run build:js",
+    "dev": "pnpm run build && node dist/server/dev-server.js",
+    "start": "node dist/server/dev-server.js",
+    "test:rust": "cargo test --workspace",
+    "test:unit": "vitest run",
+    "test": "pnpm run test:rust && pnpm run build && pnpm run test:unit",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/ws": "^8.5.13",
+    "esbuild": "^0.24.2",
+    "playwright": "^1.50.0",
+    "typescript": "^5.7.2",
+    "vitest": "^3.0.4"
+  }
+}
