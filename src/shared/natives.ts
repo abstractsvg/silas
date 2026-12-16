@@ -83,7 +83,7 @@ export function maskFunction<T extends Function>(fn: T, nativeOrName: Function |
     try {
       signature = Native.Reflect.apply(Native.fnToString, nativeOrName, []);
     } catch {
-      signature = `function ${nativeOrName.name || ""}() { [native code] }`;
+      signature = `function ${(nativeOrName as any)?.name || fn.name || ""}() { [native code] }`;
     }
   }
   maskedFunctions.set(fn, signature);

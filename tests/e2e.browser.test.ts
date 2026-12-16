@@ -61,7 +61,7 @@ describe("Silas Live Chromium End-to-End Virtualization Suite", () => {
         seenSenderOrigin: ev.origin,
         widgetSelfOrigin: window.location.origin,
         isSubframe: window.parent !== window.self,
-        perfClean: performance.getEntries().every(e => !e.name.includes("/_silas/")),
+        perfClean: performance.getEntries().every(e => !e.name.includes("/_silas/")), perfBad: performance.getEntries().filter(e => e.name.includes("/_silas/")).map(e=>e.name),
       }, ev.origin);
     }
   });
@@ -363,7 +363,7 @@ describe("Silas Live Chromium End-to-End Virtualization Suite", () => {
       seenSenderOrigin: appOrigin,
       widgetSelfOrigin: widgetOrigin,
       isSubframe: true,
-      perfClean: true,
+      perfClean: true, perfBad: [],
     });
 
     // 5. Verify Binary WebSocket Tunnel & Virtual Origin Header

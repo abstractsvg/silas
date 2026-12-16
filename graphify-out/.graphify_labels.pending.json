@@ -1,0 +1,20 @@
+{
+  "0": "index.ts",
+  "1": "html.rs",
+  "2": "js_rewriter.rs",
+  "3": "SilasController",
+  "4": "client.ts",
+  "5": "SilasWasmEngine",
+  "6": "app.js",
+  "7": "pipeline.test.ts",
+  "8": "package.json",
+  "9": "compilerOptions",
+  "10": "relay.ts",
+  "11": "wasm.test.ts",
+  "12": "scripts",
+  "13": "e2e.browser.test.ts",
+  "14": "exports",
+  "15": "allowBuilds",
+  "16": "silas-wasm",
+  "17": "sw.js"
+}

@@ -6,3 +6,4 @@ target/
 coverage/
 test-results/
 playwright-report/
+graphify-out/cache/

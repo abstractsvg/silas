@@ -202,13 +202,23 @@ const PRISTINE_SESSION_STORAGE: Storage | null = (() => {
     customBase?: string
   ): string {
     const str = coerceTrustedString(rawUrl);
-    return encodeSilasRoute(
+    const routed = encodeSilasRoute(
       str,
       customBase || getEffectiveBaseUrl(),
       ctx,
       cfg,
       profileId
     );
+    // Blob/data workers have no hierarchical base, so root-relative routes must be absolutized.
+    if (isWorkerRealm && routed.startsWith("/")) {
+      try {
+        const o = new Native.URL(String(rawGlobal.location?.href)).origin;
+        if (o && o !== "null") return o + routed;
+      } catch {
+        // keep relative
+      }
+    }
+    return routed;
   }
 
   function unrewriteUrl(maybeProxied: string): string {
@@ -783,8 +793,8 @@ const PRISTINE_SESSION_STORAGE: Storage | null = (() => {
         false,
         getLiveVirtualUrlObj
       );
-    } catch {
-      // Ignore cross-origin child frame
+    } catch (e) {
+      console.warn("SILAS_DBG", String((e as any)?.stack || e));
     }
   }
 })();
@@ -1217,6 +1227,29 @@ function installNetworkHooks(
       }),
       RawBlob
     );
+  }
+
+  // 9a. Hide Silas' own runtime assets from the Performance timeline lists.
+  if (rawGlobal.Performance?.prototype) {
+    const assetNeedle = `${cfg.prefix}assets/`;
+    for (const m of ["getEntries", "getEntriesByType", "getEntriesByName"]) {
+      const orig = rawGlobal.Performance.prototype[m];
+      if (typeof orig !== "function") continue;
+      rawGlobal.Performance.prototype[m] = maskFunction(function (this: Performance, ...a: any[]) {
+        const list = Native.Reflect.apply(orig, this, a) as PerformanceEntry[];
+        return list.filter((e) => {
+          try {
+            return !Native.Reflect.apply(
+              Native.getOwnPropertyDescriptor(rawGlobal.PerformanceEntry.prototype, "name")!.get!,
+              e,
+              []
+            ).includes(assetNeedle);
+          } catch {
+            return true;
+          }
+        });
+      }, orig);
+    }
   }
 
   // 9. `PerformanceEntry.prototype.name` unrewriting (prevents `/_silas/...` leaks to Turnstile & GeForce NOW timing checks!)
