@@ -1,3 +1,4 @@
+import { detectCaptchaProvider } from "./captcha.js";
 import {
   SilasConfig,
   SilasResourceCtx,
@@ -80,7 +81,8 @@ export async function executeSilasPipeline(
   }
 
   // 1b. Lite mode (data saver): never hit the network for pictures or media
-  if (deps.cfg.shield.liteMode) {
+  const captcha = detectCaptchaProvider(req.targetUrl);
+  if (deps.cfg.shield.liteMode && !captcha) {
     const dest = (findHeader(req.headers, "sec-fetch-dest") || "").toLowerCase();
     if (dest === "image" || dest === "video" || dest === "audio") {
       const px = dest === "image";
@@ -234,6 +236,7 @@ export async function executeSilasPipeline(
     headers: sanitizedHeaders,
     body: finalBody,
     telemetry: {
+      captchaProvider: captcha?.id,
       id: eventId,
       timestamp: Date.now(),
       viewportId: req.viewportId,

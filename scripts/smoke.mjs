@@ -6,6 +6,8 @@ const browser = await chromium.launch({ executablePath: "/opt/google/chrome/chro
 const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage();
 const errs = [];
 page.on("pageerror", (e) => errs.push(String(e).slice(0, 200)));
+page.on("console", (m) => { if (m.type()==="error"||m.type()==="warning") errs.push("console: "+m.text().slice(0,220)); });
+page.on("response", (r) => { if (r.status()>=400 && r.url().includes("_silas")) errs.push("HTTP "+r.status()+" "+r.url().slice(0,100)); });
 await page.goto("http://localhost:4321/");
 await page.waitForSelector("#sw-status-dot.ready", { timeout: 20000 });
 await page.fill("#omnibox-input", url);
@@ -18,6 +20,6 @@ const info = await page.evaluate(() => {
     videos: d ? [...d.querySelectorAll("video")].map((v) => ({ t: v.currentTime, rs: v.readyState, paused: v.paused, err: v.error?.message })) : null };
 });
 console.log(JSON.stringify(info, null, 1));
-console.log("pageerrors:", errs.slice(0, 8));
+console.log("pageerrors:", errs.slice(0, 25));
 await page.screenshot({ path: process.argv[4] || "/tmp/shot.png" });
 await browser.close();

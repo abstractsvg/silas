@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/silas-wasm"]
 
 [profile.release]
-opt-level = "s"
+opt-level = 3
 lto = true
 codegen-units = 1
 panic = "abort"

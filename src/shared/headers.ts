@@ -1,3 +1,4 @@
+import { detectCaptchaProvider } from "./captcha.js";
 import { encodeSilasRoute } from "./codec.js";
 import { SilasConfig, SilasResourceCtx, SilasSiteRule } from "./config.js";
 import { SilasCookieVault } from "./cookies.js";
@@ -98,6 +99,7 @@ export function matchSiteRule(
 
 export function isBlockedByShield(targetUrl: string, cfg: SilasConfig): boolean {
   if (!cfg.shield.enabled) return false;
+  if (detectCaptchaProvider(targetUrl)) return false; // never break human verification
   try {
     const parsed = new Native.URL(targetUrl);
     const host = parsed.hostname.toLowerCase();

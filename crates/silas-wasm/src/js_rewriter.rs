@@ -62,8 +62,14 @@ pub fn rewrite_js(
         }
     }
 
-    // Precompute lexical scope declarations so local variables named `location`, `top`, `parent`, etc. are never clobbered
-    let declared_locals = collect_local_bindings_per_token(src, &tokens, &sig_indices, &matching_close);
+    // Precompute lexical scope declarations as compact u16 bitmasks so local variables named `location`, `top`, `parent`, etc. are never clobbered
+    let declared_locals = collect_local_bindings_per_token(
+        src,
+        &tokens,
+        &sig_indices,
+        &tok_to_sig,
+        &matching_close,
+    );
     let mut skip_sig = vec![false; sig_indices.len()];
 
     let g = &cfg.runtime_global;
@@ -147,7 +153,14 @@ pub fn rewrite_js(
     }
 
     // Mark declaration identifier sites (`let location = ...`, `function top(parent) {}`, `const { location } = obj`) as skipped
-    mark_declaration_pattern_sites(src, &tokens, &sig_indices, &matching_close, &mut skip_sig);
+    mark_declaration_pattern_sites(
+        src,
+        &tokens,
+        &sig_indices,
+        &tok_to_sig,
+        &matching_close,
+        &mut skip_sig,
+    );
 
     // Avoid duplicate receiver wraps on the exact same `[recv_start..recv_end]`
     let mut wrapped_receivers: HashSet<(usize, usize)> = HashSet::new();
@@ -223,8 +236,8 @@ pub fn rewrite_js(
         if tok.kind == TokenKind::Ident
             && text == "eval"
             && !prev_is_dot
-            && !is_object_property_key(src, &tokens, &sig_indices, s)
-            && !declared_locals[t_idx].contains("eval")
+            && !is_object_property_key(src, &tokens, &sig_indices, &tok_to_sig, &matching_close, s)
+            && (declared_locals[t_idx] & tracked_bit("eval")) == 0
         {
             if let Some(n1) = next_sig {
                 if tokens[n1].kind == TokenKind::Punct && tokens[n1].slice(src) == "(" {
@@ -276,7 +289,7 @@ pub fn rewrite_js(
                             first_text,
                             "window" | "self" | "globalThis" | "top" | "parent" | "frames"
                         )
-                        && !declared_locals[sig_indices[recv_start_sig]].contains(first_text);
+                        && (declared_locals[sig_indices[recv_start_sig]] & tracked_bit(first_text)) == 0;
 
                     let is_super = single_tok
                         && first_recv_tok.kind == TokenKind::Ident
@@ -319,7 +332,7 @@ pub fn rewrite_js(
                         let is_doc_receiver = single_tok
                             && first_tok.kind == TokenKind::Ident
                             && first_text == "document"
-                            && !declared_locals[sig_indices[recv_start_sig]].contains("document");
+                            && (declared_locals[sig_indices[recv_start_sig]] & tracked_bit("document")) == 0;
 
                         let close_sig = tok_to_sig[close_idx];
                         let is_sensitive_literal_key = close_sig == s + 2
@@ -354,14 +367,21 @@ pub fn rewrite_js(
                 text,
                 "window" | "globalThis" | "self" | "top" | "parent" | "frames" | "location"
             )
-            && !declared_locals[t_idx].contains(text)
+            && (declared_locals[t_idx] & tracked_bit(text)) == 0
         {
-            if is_object_property_key(src, &tokens, &sig_indices, s) {
+            if is_object_property_key(src, &tokens, &sig_indices, &tok_to_sig, &matching_close, s) {
                 s += 1;
                 continue;
             }
 
-            let is_shorthand = is_shorthand_object_property(src, &tokens, &sig_indices, s);
+            let is_shorthand = is_shorthand_object_property(
+                src,
+                &tokens,
+                &sig_indices,
+                &tok_to_sig,
+                &matching_close,
+                s,
+            );
 
             if text == "location" {
                 // Check direct assignment `location = rhs` or `location += rhs`!
@@ -515,6 +535,8 @@ fn is_object_property_key(
     src: &str,
     tokens: &[Token],
     sig_indices: &[usize],
+    tok_to_sig: &[usize],
+    matching_close: &[Option<usize>],
     s: usize,
 ) -> bool {
     // Checks `{ location: ... }`, `{ location() {} }`, `{ get location() {} }`, or class method `location() {}`
@@ -544,8 +566,9 @@ fn is_object_property_key(
         if (prev.kind == TokenKind::Punct && matches!(p_txt, "{" | "," | "}" | ";" | "*"))
             || (prev.kind == TokenKind::Ident && matches!(p_txt, "get" | "set" | "async" | "static"))
         {
-            // Distinguish `if (x) { location() }`? No, `location` is never callable, and inside class/object literal `{ location() {} }` has `{` after `)`!
-            if let Some(close_paren) = find_matching_close_sig(tokens, sig_indices, s + 1) {
+            if let Some(close_paren) =
+                find_matching_close_sig(matching_close, tok_to_sig, sig_indices, s + 1)
+            {
                 if close_paren + 1 < sig_indices.len()
                     && tokens[sig_indices[close_paren + 1]].slice(src) == "{"
                 {
@@ -558,7 +581,7 @@ fn is_object_property_key(
     // Class field `class X { location = 1; }`
     if next_text == Some("=") && s > 0 {
         // Check if directly inside a `class ... { ... }` body
-        if is_directly_in_class_body(src, tokens, sig_indices, s) {
+        if is_directly_in_class_body(src, tokens, sig_indices, tok_to_sig, s) {
             return true;
         }
     }
@@ -570,6 +593,7 @@ fn is_directly_in_class_body(
     src: &str,
     tokens: &[Token],
     sig_indices: &[usize],
+    tok_to_sig: &[usize],
     s: usize,
 ) -> bool {
     let mut depth = 0i32;
@@ -579,7 +603,16 @@ fn is_directly_in_class_body(
         let tok = &tokens[sig_indices[k]];
         if tok.kind == TokenKind::Punct {
             match tok.slice(src) {
-                "}" | ")" | "]" => depth += 1,
+                "}" | ")" | "]" => {
+                    if let Some(open_tok) = tok.matching_open {
+                        let open_sig = tok_to_sig[open_tok];
+                        if open_sig < k {
+                            k = open_sig;
+                            continue;
+                        }
+                    }
+                    depth += 1;
+                }
                 "{" => {
                     if depth == 0 {
                         // Check if this `{` is preceded by `class` header
@@ -614,6 +647,8 @@ fn is_shorthand_object_property(
     src: &str,
     tokens: &[Token],
     sig_indices: &[usize],
+    tok_to_sig: &[usize],
+    matching_close: &[Option<usize>],
     s: usize,
 ) -> bool {
     if s == 0 || s + 1 >= sig_indices.len() {
@@ -637,14 +672,25 @@ fn is_shorthand_object_property(
         let tok = &tokens[sig_indices[k]];
         if tok.kind == TokenKind::Punct {
             match tok.slice(src) {
-                "}" | ")" | "]" => depth += 1,
+                "}" | ")" | "]" => {
+                    if let Some(open_tok) = tok.matching_open {
+                        let open_sig = tok_to_sig[open_tok];
+                        if open_sig < k {
+                            k = open_sig;
+                            continue;
+                        }
+                    }
+                    depth += 1;
+                }
                 "{" => {
                     if depth == 0 {
                         if tok.is_block_brace {
                             return false;
                         }
                         // Check token after matching `}` to make sure it's not `= rhs` destructuring assignment
-                        if let Some(close_sig) = find_matching_close_sig(tokens, sig_indices, k) {
+                        if let Some(close_sig) =
+                            find_matching_close_sig(matching_close, tok_to_sig, sig_indices, k)
+                        {
                             if close_sig + 1 < sig_indices.len() {
                                 let after_close = tokens[sig_indices[close_sig + 1]].slice(src);
                                 if matches!(after_close, "=" | "of" | "in") {
@@ -669,18 +715,16 @@ fn is_shorthand_object_property(
     false
 }
 
+#[inline]
 fn find_matching_close_sig(
-    tokens: &[Token],
+    matching_close: &[Option<usize>],
+    tok_to_sig: &[usize],
     sig_indices: &[usize],
     open_sig: usize,
 ) -> Option<usize> {
-    let open_tok_idx = sig_indices[open_sig];
-    for (idx, &t_idx) in sig_indices.iter().enumerate().skip(open_sig + 1) {
-        if tokens[t_idx].matching_open == Some(open_tok_idx) {
-            return Some(idx);
-        }
-    }
-    None
+    let close_tok = matching_close[sig_indices[open_sig]]?;
+    let cs = tok_to_sig[close_tok];
+    (cs != usize::MAX).then_some(cs)
 }
 
 fn is_subscript_open(
@@ -842,8 +886,25 @@ const TRACKED_GLOBALS: &[&str] = &[
     "eval",
 ];
 
+#[inline]
+fn tracked_bit(name: &str) -> u16 {
+    match name {
+        "window" => 1 << 0,
+        "globalThis" => 1 << 1,
+        "self" => 1 << 2,
+        "top" => 1 << 3,
+        "parent" => 1 << 4,
+        "frames" => 1 << 5,
+        "location" => 1 << 6,
+        "document" => 1 << 7,
+        "eval" => 1 << 8,
+        _ => 0,
+    }
+}
+
+#[inline]
 fn is_tracked_name(name: &str) -> bool {
-    TRACKED_GLOBALS.contains(&name)
+    tracked_bit(name) != 0
 }
 
 /// Marks declaration pattern tokens in `skip_sig` so declared binding names (`let location = ...`, `const { top } = ...`, `function f(parent) {}`) are never rewritten as global reads.
@@ -851,6 +912,7 @@ fn mark_declaration_pattern_sites(
     src: &str,
     tokens: &[Token],
     sig_indices: &[usize],
+    tok_to_sig: &[usize],
     matching_close: &[Option<usize>],
     skip_sig: &mut [bool],
 ) {
@@ -863,8 +925,16 @@ fn mark_declaration_pattern_sites(
         if tok.kind == TokenKind::Ident && !prev_is_dot {
             match txt {
                 "var" | "let" | "const" => {
-                    s = scan_var_decl_list(src, tokens, sig_indices, matching_close, s + 1, skip_sig, &mut None);
-                    continue;
+                    let _ = scan_var_decl_list(
+                        src,
+                        tokens,
+                        sig_indices,
+                        tok_to_sig,
+                        matching_close,
+                        s + 1,
+                        skip_sig,
+                        &mut None,
+                    );
                 }
                 "function" => {
                     let mut p = s + 1;
@@ -906,7 +976,9 @@ fn mark_declaration_pattern_sites(
         } else if tok.kind == TokenKind::Punct && txt == "(" {
             // Check arrow parameter list `(location, { top }) => ...`
             if let Some(close_idx) = matching_close[sig_indices[s]] {
-                if let Some(close_sig) = find_matching_close_sig(tokens, sig_indices, s) {
+                if let Some(close_sig) =
+                    find_matching_close_sig(matching_close, tok_to_sig, sig_indices, s)
+                {
                     if close_sig + 1 < sig_indices.len()
                         && tokens[sig_indices[close_sig + 1]].slice(src) == "=>"
                     {
@@ -919,17 +991,18 @@ fn mark_declaration_pattern_sites(
     }
 }
 
-/// Computes active local bindings of `TRACKED_GLOBALS` at every token index in `tokens`.
+/// Computes active local bindings of `TRACKED_GLOBALS` as a compact `u16` bitmask per token index.
 fn collect_local_bindings_per_token(
     src: &str,
     tokens: &[Token],
     sig_indices: &[usize],
+    tok_to_sig: &[usize],
     matching_close: &[Option<usize>],
-) -> Vec<HashSet<&'static str>> {
-    let mut active_at = vec![HashSet::new(); tokens.len()];
-    let mut scope_ranges: Vec<(usize, usize, &'static str)> = Vec::new();
+) -> Vec<u16> {
+    let mut active_at = vec![0u16; tokens.len()];
+    let mut scope_ranges: Vec<(usize, usize, u16)> = Vec::new();
 
-    // Helper: find enclosing block/function `{ ... }` end token index
+    // Helper: find enclosing block/function `{ ... }` end token index in O(depth) using O(1) sibling jumps
     let enclosing_brace_range = |at_tok_idx: usize, hoist_to_fn: bool| -> (usize, usize) {
         let mut k = at_tok_idx;
         let mut depth = 0i32;
@@ -938,18 +1011,20 @@ fn collect_local_bindings_per_token(
             let t = &tokens[k];
             if t.kind == TokenKind::Punct {
                 match t.slice(src) {
-                    "}" => depth += 1,
+                    "}" => {
+                        if let Some(open_k) = t.matching_open {
+                            if open_k < k {
+                                k = open_k;
+                                continue;
+                            }
+                        }
+                        depth += 1;
+                    }
                     "{" => {
                         if depth == 0 {
-                            if !hoist_to_fn {
+                            if !hoist_to_fn || is_function_body_brace(src, tokens, k) {
                                 let end = matching_close[k].unwrap_or(tokens.len());
                                 return (k, end);
-                            } else {
-                                // Check if this `{` is a function/method/arrow body
-                                if is_function_body_brace(src, tokens, k) {
-                                    let end = matching_close[k].unwrap_or(tokens.len());
-                                    return (k, end);
-                                }
                             }
                         } else {
                             depth -= 1;
@@ -979,29 +1054,32 @@ fn collect_local_bindings_per_token(
                         src,
                         tokens,
                         sig_indices,
+                        tok_to_sig,
                         matching_close,
                         s + 1,
                         &mut dummy_skip,
                         &mut names,
                     );
-                    let (r_start, r_end) = enclosing_brace_range(t_idx, is_var);
-                    let eff_start = if is_var {
-                        r_start
-                    } else {
-                        // Start binding AFTER the declarator initializer so `const location = window.location` still rewrites RHS!
-                        if next_s < sig_indices.len() {
-                            sig_indices[next_s]
-                        } else {
-                            tokens.len()
-                        }
-                    };
                     if let Some(found) = names {
-                        for name in found {
-                            scope_ranges.push((eff_start, r_end, name));
+                        if !found.is_empty() {
+                            let (r_start, r_end) = enclosing_brace_range(t_idx, is_var);
+                            let eff_start = if is_var {
+                                r_start
+                            } else if next_s < sig_indices.len() {
+                                // Start binding AFTER the declarator initializer so `const location = window.location` still rewrites RHS!
+                                sig_indices[next_s]
+                            } else {
+                                tokens.len()
+                            };
+                            let mut mask = 0u16;
+                            for name in found {
+                                mask |= tracked_bit(name);
+                            }
+                            if mask != 0 {
+                                scope_ranges.push((eff_start, r_end, mask));
+                            }
                         }
                     }
-                    s = next_s;
-                    continue;
                 }
                 "function" => {
                     let mut p = s + 1;
@@ -1009,9 +1087,10 @@ fn collect_local_bindings_per_token(
                         p += 1;
                     }
                     if p < sig_indices.len() && tokens[sig_indices[p]].kind == TokenKind::Ident {
-                        if let Some(tracked) = intern_tracked(tokens[sig_indices[p]].slice(src)) {
+                        let bit = tracked_bit(tokens[sig_indices[p]].slice(src));
+                        if bit != 0 {
                             let (r_start, r_end) = enclosing_brace_range(t_idx, true);
-                            scope_ranges.push((r_start, r_end, tracked));
+                            scope_ranges.push((r_start, r_end, bit));
                         }
                         p += 1;
                     }
@@ -1027,16 +1106,25 @@ fn collect_local_bindings_per_token(
                                 &mut dummy_skip,
                                 &mut names,
                             );
-                            // Find `{` body right after `)`
-                            if let Some(close_sig) = find_matching_close_sig(tokens, sig_indices, p) {
-                                if close_sig + 1 < sig_indices.len()
-                                    && tokens[sig_indices[close_sig + 1]].slice(src) == "{"
-                                {
-                                    let body_open = sig_indices[close_sig + 1];
-                                    let body_end = matching_close[body_open].unwrap_or(tokens.len());
-                                    if let Some(found) = names {
-                                        for name in found {
-                                            scope_ranges.push((sig_indices[p], body_end, name));
+                            if let Some(found) = names {
+                                if !found.is_empty() {
+                                    if let Some(close_sig) = find_matching_close_sig(
+                                        matching_close,
+                                        tok_to_sig,
+                                        sig_indices,
+                                        p,
+                                    ) {
+                                        if close_sig + 1 < sig_indices.len()
+                                            && tokens[sig_indices[close_sig + 1]].slice(src) == "{"
+                                        {
+                                            let body_open = sig_indices[close_sig + 1];
+                                            let body_end =
+                                                matching_close[body_open].unwrap_or(tokens.len());
+                                            let mut mask = 0u16;
+                                            for name in found {
+                                                mask |= tracked_bit(name);
+                                            }
+                                            scope_ranges.push((sig_indices[p], body_end, mask));
                                         }
                                     }
                                 }
@@ -1057,17 +1145,25 @@ fn collect_local_bindings_per_token(
                                 &mut dummy_skip,
                                 &mut names,
                             );
-                            if let Some(close_sig) =
-                                find_matching_close_sig(tokens, sig_indices, s + 1)
-                            {
-                                if close_sig + 1 < sig_indices.len()
-                                    && tokens[sig_indices[close_sig + 1]].slice(src) == "{"
-                                {
-                                    let body_open = sig_indices[close_sig + 1];
-                                    let body_end = matching_close[body_open].unwrap_or(tokens.len());
-                                    if let Some(found) = names {
-                                        for name in found {
-                                            scope_ranges.push((sig_indices[s + 1], body_end, name));
+                            if let Some(found) = names {
+                                if !found.is_empty() {
+                                    if let Some(close_sig) = find_matching_close_sig(
+                                        matching_close,
+                                        tok_to_sig,
+                                        sig_indices,
+                                        s + 1,
+                                    ) {
+                                        if close_sig + 1 < sig_indices.len()
+                                            && tokens[sig_indices[close_sig + 1]].slice(src) == "{"
+                                        {
+                                            let body_open = sig_indices[close_sig + 1];
+                                            let body_end =
+                                                matching_close[body_open].unwrap_or(tokens.len());
+                                            let mut mask = 0u16;
+                                            for name in found {
+                                                mask |= tracked_bit(name);
+                                            }
+                                            scope_ranges.push((sig_indices[s + 1], body_end, mask));
                                         }
                                     }
                                 }
@@ -1079,6 +1175,7 @@ fn collect_local_bindings_per_token(
                     if let Some((from_s, _)) =
                         find_import_export_from_specifier(src, tokens, sig_indices, s + 1)
                     {
+                        let mut mask = 0u16;
                         for k in (s + 1)..from_s {
                             let itok = &tokens[sig_indices[k]];
                             if itok.kind == TokenKind::Ident {
@@ -1086,20 +1183,29 @@ fn collect_local_bindings_per_token(
                                 let next_is_as = k + 1 < from_s
                                     && tokens[sig_indices[k + 1]].slice(src) == "as";
                                 if !next_is_as && itok.slice(src) != "as" {
-                                    if let Some(tracked) = intern_tracked(itok.slice(src)) {
-                                        scope_ranges.push((0, tokens.len(), tracked));
-                                    }
+                                    mask |= tracked_bit(itok.slice(src));
                                 }
                             }
+                        }
+                        if mask != 0 {
+                            scope_ranges.push((0, tokens.len(), mask));
                         }
                     }
                 }
                 _ => {
                     // Single-param arrow `location => expr_or_block`
                     if s + 1 < sig_indices.len() && tokens[sig_indices[s + 1]].slice(src) == "=>" {
-                        if let Some(tracked) = intern_tracked(txt) {
-                            let body_end = find_arrow_body_end(src, tokens, sig_indices, matching_close, s + 2);
-                            scope_ranges.push((t_idx, body_end, tracked));
+                        let bit = tracked_bit(txt);
+                        if bit != 0 {
+                            let body_end = find_arrow_body_end(
+                                src,
+                                tokens,
+                                sig_indices,
+                                tok_to_sig,
+                                matching_close,
+                                s + 2,
+                            );
+                            scope_ranges.push((t_idx, body_end, bit));
                         }
                     }
                 }
@@ -1107,7 +1213,9 @@ fn collect_local_bindings_per_token(
         } else if tok.kind == TokenKind::Punct && txt == "(" {
             // Arrow function `(location, { top }) => ...` or class/object method `foo(location) { ... }`
             if let Some(close_idx) = matching_close[t_idx] {
-                if let Some(close_sig) = find_matching_close_sig(tokens, sig_indices, s) {
+                if let Some(close_sig) =
+                    find_matching_close_sig(matching_close, tok_to_sig, sig_indices, s)
+                {
                     if close_sig + 1 < sig_indices.len() {
                         let after = tokens[sig_indices[close_sig + 1]].slice(src);
                         if after == "=>" {
@@ -1121,16 +1229,21 @@ fn collect_local_bindings_per_token(
                                 &mut dummy_skip,
                                 &mut names,
                             );
-                            let body_end = find_arrow_body_end(
-                                src,
-                                tokens,
-                                sig_indices,
-                                matching_close,
-                                close_sig + 2,
-                            );
                             if let Some(found) = names {
-                                for name in found {
-                                    scope_ranges.push((t_idx, body_end, name));
+                                if !found.is_empty() {
+                                    let body_end = find_arrow_body_end(
+                                        src,
+                                        tokens,
+                                        sig_indices,
+                                        tok_to_sig,
+                                        matching_close,
+                                        close_sig + 2,
+                                    );
+                                    let mut mask = 0u16;
+                                    for name in found {
+                                        mask |= tracked_bit(name);
+                                    }
+                                    scope_ranges.push((t_idx, body_end, mask));
                                 }
                             }
                         } else if after == "{" && s > 0 {
@@ -1152,11 +1265,16 @@ fn collect_local_bindings_per_token(
                                     &mut dummy_skip,
                                     &mut names,
                                 );
-                                let body_open = sig_indices[close_sig + 1];
-                                let body_end = matching_close[body_open].unwrap_or(tokens.len());
                                 if let Some(found) = names {
-                                    for name in found {
-                                        scope_ranges.push((t_idx, body_end, name));
+                                    if !found.is_empty() {
+                                        let body_open = sig_indices[close_sig + 1];
+                                        let body_end =
+                                            matching_close[body_open].unwrap_or(tokens.len());
+                                        let mut mask = 0u16;
+                                        for name in found {
+                                            mask |= tracked_bit(name);
+                                        }
+                                        scope_ranges.push((t_idx, body_end, mask));
                                     }
                                 }
                             }
@@ -1168,10 +1286,12 @@ fn collect_local_bindings_per_token(
         s += 1;
     }
 
-    for (start_idx, end_idx, name) in scope_ranges {
+    for (start_idx, end_idx, mask) in scope_ranges {
         let clamped_end = end_idx.min(tokens.len());
-        for slot in active_at.iter_mut().take(clamped_end).skip(start_idx) {
-            slot.insert(name);
+        if start_idx < clamped_end {
+            for slot in &mut active_at[start_idx..clamped_end] {
+                *slot |= mask;
+            }
         }
     }
 
@@ -1218,6 +1338,7 @@ fn find_arrow_body_end(
     src: &str,
     tokens: &[Token],
     sig_indices: &[usize],
+    tok_to_sig: &[usize],
     matching_close: &[Option<usize>],
     body_start_sig: usize,
 ) -> usize {
@@ -1228,20 +1349,20 @@ fn find_arrow_body_end(
     if tokens[first_idx].slice(src) == "{" {
         return matching_close[first_idx].unwrap_or(tokens.len());
     }
-    let mut depth = 0i32;
     let mut p = body_start_sig;
     while p < sig_indices.len() {
         let t = &tokens[sig_indices[p]];
         if t.kind == TokenKind::Punct {
             match t.slice(src) {
-                "(" | "[" | "{" => depth += 1,
-                ")" | "]" | "}" => {
-                    if depth == 0 {
-                        return sig_indices[p];
+                "(" | "[" | "{" => {
+                    if let Some(close_sig) =
+                        find_matching_close_sig(matching_close, tok_to_sig, sig_indices, p)
+                    {
+                        p = close_sig + 1;
+                        continue;
                     }
-                    depth -= 1;
                 }
-                "," | ";" if depth == 0 => return sig_indices[p],
+                ")" | "]" | "}" | "," | ";" => return sig_indices[p],
                 _ => {}
             }
         }
@@ -1254,6 +1375,7 @@ fn scan_var_decl_list(
     src: &str,
     tokens: &[Token],
     sig_indices: &[usize],
+    tok_to_sig: &[usize],
     matching_close: &[Option<usize>],
     mut p: usize,
     skip_sig: &mut [bool],
@@ -1261,39 +1383,52 @@ fn scan_var_decl_list(
 ) -> usize {
     while p < sig_indices.len() {
         // 1. Scan LHS pattern (`ident`, `{ a, b: c }`, `[a, b]`)
-        p = scan_binding_pattern(src, tokens, sig_indices, matching_close, p, skip_sig, &mut out_names);
+        p = scan_binding_pattern(
+            src,
+            tokens,
+            sig_indices,
+            tok_to_sig,
+            matching_close,
+            p,
+            skip_sig,
+            &mut out_names,
+        );
         if p >= sig_indices.len() {
             break;
         }
         let txt = tokens[sig_indices[p]].slice(src);
         if txt == "=" {
-            // Skip initializer expression up to top-level `,` or `;` or ASI newline
+            // Skip initializer expression up to top-level `,` or `;` or ASI newline using O(1) bracket jumps
             p += 1;
-            let mut depth = 0i32;
             while p < sig_indices.len() {
-                let t_idx = sig_indices[p];
-                let t = &tokens[t_idx];
+                let mut t_idx = sig_indices[p];
+                let mut t = &tokens[t_idx];
                 if t.kind == TokenKind::Punct {
                     match t.slice(src) {
-                        "(" | "[" | "{" => depth += 1,
-                        ")" | "]" | "}" => {
-                            if depth == 0 {
-                                return p;
+                        "(" | "[" | "{" => {
+                            if let Some(close_sig) =
+                                find_matching_close_sig(matching_close, tok_to_sig, sig_indices, p)
+                            {
+                                p = close_sig;
+                                t_idx = sig_indices[p];
+                                t = &tokens[t_idx];
                             }
-                            depth -= 1;
                         }
-                        "," if depth == 0 => {
+                        ")" | "]" | "}" => {
+                            return p;
+                        }
+                        "," => {
                             p += 1;
                             break;
                         }
-                        ";" if depth == 0 => {
+                        ";" => {
                             return p + 1;
                         }
                         _ => {}
                     }
                 }
                 // Check ASI newline ending initializer when next token starts a new statement
-                if depth == 0 && p + 1 < sig_indices.len() && has_newline_between(tokens, t_idx, sig_indices[p + 1]) {
+                if p + 1 < sig_indices.len() && has_newline_between(tokens, t_idx, sig_indices[p + 1]) {
                     let cur_txt = t.slice(src);
                     let nxt = &tokens[sig_indices[p + 1]];
                     let nxt_txt = nxt.slice(src);
@@ -1331,6 +1466,7 @@ fn scan_binding_pattern(
     src: &str,
     tokens: &[Token],
     sig_indices: &[usize],
+    tok_to_sig: &[usize],
     matching_close: &[Option<usize>],
     p: usize,
     skip_sig: &mut [bool],
@@ -1358,7 +1494,9 @@ fn scan_binding_pattern(
     if tok.kind == TokenKind::Punct && (txt == "{" || txt == "[") {
         if let Some(close_idx) = matching_close[t_idx] {
             mark_param_bindings(src, tokens, sig_indices, p + 1, close_idx, skip_sig, out_names);
-            if let Some(close_sig) = find_matching_close_sig(tokens, sig_indices, p) {
+            if let Some(close_sig) =
+                find_matching_close_sig(matching_close, tok_to_sig, sig_indices, p)
+            {
                 return close_sig + 1;
             }
         }

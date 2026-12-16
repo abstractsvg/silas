@@ -38,6 +38,8 @@ export interface SilasTelemetryEvent {
   totalMs: number;
   bytes: number;
   blocked: boolean;
+  /** Set when the request belongs to a captcha / human-verification provider */
+  captchaProvider?: string;
 }
 
 export interface SilasConfig {

@@ -213,15 +213,13 @@ pub fn tokenize_js(src: &str) -> Vec<Token> {
                 if bytes[i] == b'\\' {
                     i += 1;
                     if i < len {
-                        let ch = src[i..].chars().next().unwrap();
-                        i += ch.len_utf8();
+                        i += utf8_char_len(bytes[i]).min(len - i);
                     }
                 } else if bytes[i] == quote {
                     i += 1;
                     break;
                 } else {
-                    let ch = src[i..].chars().next().unwrap();
-                    i += ch.len_utf8();
+                    i += utf8_char_len(bytes[i]).min(len - i);
                 }
             }
             let idx = tokens.len();
@@ -340,8 +338,7 @@ pub fn tokenize_js(src: &str) -> Vec<Token> {
                 if c == b'\\' {
                     i += 1;
                     if i < len {
-                        let ch = src[i..].chars().next().unwrap();
-                        i += ch.len_utf8();
+                        i += utf8_char_len(bytes[i]).min(len - i);
                     }
                 } else if c == b'[' {
                     in_class = true;
@@ -356,8 +353,7 @@ pub fn tokenize_js(src: &str) -> Vec<Token> {
                 } else if c == b'\n' || c == b'\r' {
                     break;
                 } else {
-                    let ch = src[i..].chars().next().unwrap();
-                    i += ch.len_utf8();
+                    i += utf8_char_len(c).min(len - i);
                 }
             }
             if terminated {
@@ -590,19 +586,30 @@ fn scan_template_chunk(src: &str, mut i: usize) -> (usize, bool) {
         if bytes[i] == b'\\' {
             i += 1;
             if i < len {
-                let ch = src[i..].chars().next().unwrap();
-                i += ch.len_utf8();
+                i += utf8_char_len(bytes[i]).min(len - i);
             }
         } else if bytes[i] == b'`' {
             return (i + 1, false);
         } else if bytes[i] == b'$' && i + 1 < len && bytes[i + 1] == b'{' {
             return (i + 2, true);
         } else {
-            let ch = src[i..].chars().next().unwrap();
-            i += ch.len_utf8();
+            i += utf8_char_len(bytes[i]).min(len - i);
         }
     }
     (len, false)
+}
+
+#[inline(always)]
+fn utf8_char_len(b: u8) -> usize {
+    if b < 0x80 {
+        1
+    } else if b < 0xE0 {
+        2
+    } else if b < 0xF0 {
+        3
+    } else {
+        4
+    }
 }
 
 fn classify_open_brace(src: &str, tokens: &[Token], last_sig_idx: Option<usize>) -> bool {
@@ -774,10 +781,5 @@ fn match_js_punct(bytes: &[u8]) -> usize {
             _ => {}
         }
     }
-    let ch_len = std::str::from_utf8(bytes)
-        .ok()
-        .and_then(|s| s.chars().next())
-        .map(|c| c.len_utf8())
-        .unwrap_or(1);
-    ch_len
+    utf8_char_len(bytes[0]).min(bytes.len())
 }

@@ -68,6 +68,19 @@ $("btn-snapshot").addEventListener("click", () => {
   a.click();
 });
 
+const CAPTCHA_LABELS = { turnstile: "Cloudflare Turnstile", hcaptcha: "hCaptcha", recaptcha: "reCAPTCHA",
+  humansecurity: "HUMAN (PerimeterX)", datadome: "DataDome", arkose: "Arkose", geetest: "GeeTest",
+  "cloudflare-challenge": "Cloudflare check" };
+const note = $("captcha-note");
+let noteTimer;
+controller.onTelemetry((ev) => {
+  if (!ev.captchaProvider) return;
+  note.textContent = "Verification: " + (CAPTCHA_LABELS[ev.captchaProvider] || ev.captchaProvider);
+  note.hidden = false;
+  clearTimeout(noteTimer);
+  noteTimer = setTimeout(() => (note.hidden = true), 20000);
+});
+
 controller.init().then(() => {
   dot.classList.add("ready");
   dot.title = "Ready";
