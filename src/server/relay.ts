@@ -5,7 +5,7 @@ import type {
   ServerResponse,
 } from "node:http";
 import { dirname, extname, join, normalize, resolve } from "node:path";
-import type { Duplex } from "node:stream";
+import { Readable, type Duplex } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { WebSocket, WebSocketServer } from "ws";
 
@@ -216,6 +216,13 @@ async function handleHttpRelay(
     }
   }
 
+  // Present the real browser's identity upstream (UA, client hints, language) so sites like
+  // Google sign-in and YouTube see a consistent, ordinary browser instead of the relay runtime.
+  for (const h of ["user-agent", "accept-language", "sec-ch-ua", "sec-ch-ua-mobile", "sec-ch-ua-platform"]) {
+    const v = req.headers[h];
+    if (typeof v === "string" && !outHeaders.has(h)) outHeaders.set(h, v);
+  }
+
   const method = (envelope.method || "GET").toUpperCase();
   const sendBody =
     reqBody && reqBody.byteLength > 0 && method !== "GET" && method !== "HEAD"
@@ -256,17 +263,22 @@ async function handleHttpRelay(
       setCookies,
     });
     const encodedRespMeta = base64UrlEncodeBytes(encoder.encode(metaJson));
-    const upstreamBytes = Buffer.from(await upstream.arrayBuffer());
-
     res.writeHead(200, {
       "content-type": "application/octet-stream",
-      "content-length": String(upstreamBytes.byteLength),
       "x-silas-meta": encodedRespMeta,
       "access-control-allow-origin": "*",
       "access-control-expose-headers": "x-silas-meta",
       "cross-origin-resource-policy": "cross-origin",
     });
-    res.end(upstreamBytes);
+    // Stream the body through (video/audio segments, large downloads) instead of buffering it.
+    if (!upstream.body) {
+      res.end();
+    } else {
+      const src = Readable.fromWeb(upstream.body as any);
+      res.on("close", () => src.destroy());
+      src.on("error", () => res.destroy());
+      src.pipe(res);
+    }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     const errMeta = base64UrlEncodeBytes(

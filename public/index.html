@@ -3,140 +3,46 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Silas — WASM Web Virtualization Engine</title>
+  <title>Silas</title>
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
-  <div class="app-shell">
-    <!-- Multi-Profile Tab Bar -->
-    <header class="tab-strip">
-      <div class="brand-pill">
-        <span id="sw-status-dot" class="status-dot" title="Initializing WASM & Service Worker..."></span>
-        <span>SILAS WASM</span>
+  <header class="topbar">
+    <div class="brand"><span id="sw-status-dot" class="status-dot" title="Starting…"></span>Silas</div>
+    <div class="nav">
+      <button id="btn-back" class="nbtn" title="Back" aria-label="Back">
+        <svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
+      <button id="btn-forward" class="nbtn" title="Forward" aria-label="Forward">
+        <svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>
+      <button id="btn-reload" class="nbtn" title="Reload" aria-label="Reload">
+        <svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.5-5.8M20 4v5h-5"/></svg></button>
+    </div>
+    <form id="omnibox-form" class="search">
+      <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg>
+      <input id="omnibox-input" type="text" autocomplete="off" spellcheck="false"
+             placeholder="Search or enter a URL" />
+    </form>
+    <div class="tools">
+      <button id="btn-shield" class="chip" title="Block ads and trackers">Shield</button>
+      <button id="btn-lite" class="chip" title="Data saver: skip images and video preload">Lite</button>
+      <button id="btn-snapshot" class="chip" title="Export this profile's cookies and storage">Export</button>
+      <button id="btn-burn" class="chip" title="Wipe this profile completely">Burn</button>
+    </div>
+  </header>
+  <main class="stage">
+    <div id="viewports-host" class="frame"></div>
+    <div id="home-overlay" class="home">
+      <h1>Where to?</h1>
+      <div class="quick">
+        <button data-url="https://www.google.com">Google</button>
+        <button data-url="https://www.youtube.com">YouTube</button>
+        <button data-url="https://www.chess.com">Chess.com</button>
+        <button data-url="https://discord.com/app">Discord</button>
+        <button data-url="https://www.tiktok.com">TikTok</button>
+        <button data-url="https://www.instagram.com">Instagram</button>
       </div>
-
-      <div id="tabs-container" class="tabs-container"></div>
-
-      <div class="new-tab-group">
-        <select id="profile-select" class="select-ctrl" title="Container Profile for New Tab">
-          <option value="default">Profile: Default</option>
-          <option value="acct-b">Profile: Persona B</option>
-          <option value="ephemeral">Profile: Ephemeral</option>
-        </select>
-        <button id="btn-new-tab" class="icon-btn" title="Open New Virtualized Tab">+ Tab</button>
-      </div>
-    </header>
-
-    <!-- Browser Controls & Unique Features Bar -->
-    <nav class="toolbar">
-      <button id="btn-back" class="icon-btn" title="Back">&#8592;</button>
-      <button id="btn-forward" class="icon-btn" title="Forward">&#8594;</button>
-      <button id="btn-reload" class="icon-btn" title="Reload">&#8635;</button>
-      <button id="btn-home" class="icon-btn" title="Launchpad">Home</button>
-
-      <form id="omnibox-form" class="omnibox-form">
-        <input
-          id="omnibox-input"
-          class="omnibox-input"
-          type="text"
-          autocomplete="off"
-          spellcheck="false"
-          placeholder="Enter URL or search query (e.g. chess.com, google.com, discord.com)..."
-        />
-      </form>
-
-      <select id="codec-select" class="select-ctrl" title="URL Route Codec">
-        <option value="base64url">Codec: Base64URL</option>
-        <option value="streamxor">Codec: StreamXOR</option>
-        <option value="plain">Codec: Plain</option>
-      </select>
-
-      <button id="btn-shield" class="pill-btn" title="Toggle Silas Privacy Shield">
-        Shield: Off
-      </button>
-
-      <button id="btn-snapshot" class="pill-btn" title="Export Portable Profile Session Snapshot">
-        Export Session
-      </button>
-
-      <button id="btn-burn" class="pill-btn danger" title="Wipe Active Tab's Container Profile">
-        Burn Profile
-      </button>
-
-      <button id="btn-telemetry" class="pill-btn active" title="Toggle Live WASM Telemetry Inspector">
-        WASM Inspector
-      </button>
-    </nav>
-
-    <!-- Main Stage + Collapsible WASM Telemetry Drawer -->
-    <main class="stage-area">
-      <div id="viewports-host" class="viewports-host">
-        <section id="home-overlay" class="home-overlay">
-          <h1 class="hero-title">Silas Virtual Browser</h1>
-          <p class="hero-sub">
-            Zero-bindgen Rust/WebAssembly HTML, CSS, and JavaScript virtualization with isolated multi-account container profiles, virtual Sec-Fetch synthesis, and sub-millisecond in-realm WASM rewriting.
-          </p>
-          <div class="quick-grid">
-            <button class="quick-card" data-url="https://www.google.com">
-              <strong>Google</strong>
-              <span>google.com</span>
-            </button>
-            <button class="quick-card" data-url="https://www.chess.com">
-              <strong>Chess.com</strong>
-              <span>WASM Workers + COEP</span>
-            </button>
-            <button class="quick-card" data-url="https://discord.com/app">
-              <strong>Discord</strong>
-              <span>Binary WS + Storage</span>
-            </button>
-            <button class="quick-card" data-url="https://play.geforcenow.com">
-              <strong>GeForce NOW</strong>
-              <span>WebRTC + PointerLock</span>
-            </button>
-            <button class="quick-card" data-url="https://www.instagram.com">
-              <strong>Instagram</strong>
-              <span>ESM + Fetch Virtual</span>
-            </button>
-            <button class="quick-card" data-url="https://www.tiktok.com">
-              <strong>TikTok</strong>
-              <span>Media + Range Stream</span>
-            </button>
-            <button class="quick-card" data-url="https://en.wikipedia.org">
-              <strong>Wikipedia</strong>
-              <span>en.wikipedia.org</span>
-            </button>
-            <button class="quick-card" data-url="https://news.ycombinator.com">
-              <strong>Hacker News</strong>
-              <span>news.ycombinator.com</span>
-            </button>
-          </div>
-        </section>
-      </div>
-
-      <aside id="telemetry-drawer" class="telemetry-drawer">
-        <div class="drawer-header">
-          <span>Live WASM Pipeline Telemetry</span>
-          <button id="btn-clear-tele" class="icon-btn">Clear</button>
-        </div>
-        <div class="metrics-bar">
-          <div class="metric-box">
-            <span>Requests</span>
-            <strong id="metric-reqs">0</strong>
-          </div>
-          <div class="metric-box">
-            <span>Avg WASM</span>
-            <strong id="metric-wasm">0 µs</strong>
-          </div>
-          <div class="metric-box">
-            <span>Shield Blocked</span>
-            <strong id="metric-blocked">0</strong>
-          </div>
-        </div>
-        <div id="telemetry-list" class="telemetry-list"></div>
-      </aside>
-    </main>
-  </div>
-
+    </div>
+  </main>
   <script type="module" src="/app.js"></script>
 </body>
 </html>

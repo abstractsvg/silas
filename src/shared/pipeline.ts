@@ -79,6 +79,42 @@ export async function executeSilasPipeline(
     };
   }
 
+  // 1b. Lite mode (data saver): never hit the network for pictures or media
+  if (deps.cfg.shield.liteMode) {
+    const dest = (findHeader(req.headers, "sec-fetch-dest") || "").toLowerCase();
+    if (dest === "image" || dest === "video" || dest === "audio") {
+      const px = dest === "image";
+      const gif = Uint8Array.from(
+        atob("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"),
+        (c) => c.charCodeAt(0)
+      ).buffer;
+      return {
+        status: px ? 200 : 204,
+        statusText: "Lite",
+        headers: [
+          ["content-type", px ? "image/gif" : "application/octet-stream"],
+          ["x-silas-lite", "1"],
+          ["access-control-allow-origin", "*"],
+        ],
+        body: px ? gif : new ArrayBuffer(0),
+        telemetry: {
+          id: eventId,
+          timestamp: Date.now(),
+          viewportId: req.viewportId,
+          profileId: req.profileId,
+          method: req.method,
+          targetUrl: req.targetUrl,
+          resourceCtx: req.ctx,
+          status: px ? 200 : 204,
+          rewriteMicros: 0,
+          totalMs: 0,
+          bytes: 0,
+          blocked: true,
+        },
+      };
+    }
+  }
+
   // 2. Synthesize outbound headers (Origin, Referer, Sec-Fetch-Site, Profile CookieVault)
   const outboundHeaders = buildOutboundRequestHeaders({
     targetUrl: req.targetUrl,

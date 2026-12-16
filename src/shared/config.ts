@@ -4,6 +4,8 @@ export type SilasResourceCtx = "doc" | "js" | "mod" | "css" | "wk" | "raw";
 
 export interface SilasShieldConfig {
   enabled: boolean;
+  /** Data saver: replace images with a 1x1 pixel and drop audio/video fetches */
+  liteMode?: boolean;
   /** Hostname suffixes or exact domains blocked before transport execution */
   blockedDomains: string[];
   /** URL substring or regex patterns blocked */
